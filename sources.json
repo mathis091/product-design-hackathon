@@ -1,0 +1,12 @@
+[
+  {"name": "ADEME - Actualités", "rss": "https://librairie.ademe.fr/rss/actualites.xml"},
+  {"name": "ADEME - Énergies", "rss": "https://librairie.ademe.fr/rss/3149-thematique-energies.xml"},
+  {"name": "ADEME - Économie circulaire et déchets", "rss": "https://librairie.ademe.fr/rss/3426-thematique-economie-circulaire-et-dechets.xml"},
+  {"name": "ADEME - Changement climatique", "rss": "https://librairie.ademe.fr/rss/3147-thematique-changement-climatique.xml"},
+  {"name": "UNEP - News and Stories", "rss": "https://www.unep.org/news-and-stories/rss.xml"},
+  {"name": "Adaptation CC - News", "rss": "https://www.adaptation-changement-climatique.gouv.fr/rss/news/feed"},
+  {"name": "Adaptation CC - Articles", "rss": "https://www.adaptation-changement-climatique.gouv.fr/rss/article/feed"},
+  {"name": "Adaptation CC - Items", "rss": "https://www.adaptation-changement-climatique.gouv.fr/rss/item_b/feed"},
+  {"name": "Wikinews - Environnement", "rss": "https://fr.wikinews.org/w/index.php?categories=Article_publie%7CEnvironnement&count=15&feed=atom&namespace=0&notcategories=Article_en_developpement&ordermethod=categoryadd&stablepages=only&title=Special:NewsFeed"},
+  {"name": "Google News - Transition énergétique", "rss": "https://news.google.com/rss/search?q=transition%20energetique&hl=fr&gl=FR&ceid=FR:fr"}
+]
