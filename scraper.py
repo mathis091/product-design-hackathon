@@ -3,33 +3,34 @@ import re
 import sqlite3
 from html import unescape
 from pathlib import Path
-
 import feedparser
+from dateutil import parser
+import datetime
+
+# --- CONFIGURATION ---
+DB_NAME = "ideas.db"
+SOURCES_FILE = "sources.json"
 
 THEMES = {
-    "energie": ["énergie", "électricité", "isolation", "chauffage", "solaire", "photovolta", "pompe à chaleur", "kwh"],
-    "dechets": ["déchet", "recycl", "compost", "tri", "plastique", "réemploi", "réutilis"],
-    "mobilite": ["vélo", "transport", "mobilité", "covoitur", "voiture", "train", "trajet", "électrique"],
-    "eau": ["eau", "économiser l'eau", "fuite", "douche", "arrosage"],
-    "numerique": ["numérique", "green it", "sobriété", "data", "serveur", "cloud", "éco-conception"],
-    "climat": ["climat", "carbone", "co2", "émission", "décarbon", "gaz à effet de serre"]
+    "energie": ["énergie", "électricité", "isolation", "chauffage", "solaire", "photovolta", "pompe à chaleur", "kwh", "nucléaire", "éolien"],
+    "dechets": ["déchet", "recycl", "compost", "tri", "plastique", "réemploi", "réutilis", "consiel", "gaspillage"],
+    "mobilite": ["vélo", "transport", "mobilité", "covoitur", "voiture", "train", "trajet", "électrique", "sncf", "avion"],
+    "eau": ["eau", "économiser l'eau", "fuite", "douche", "arrosage", "sécheresse", "nappe", "rivière"],
+    "numerique": ["numérique", "green it", "sobriété", "data", "serveur", "cloud", "éco-conception", "5g", "ia"],
+    "climat": ["climat", "carbone", "co2", "émission", "décarbon", "gaz à effet de serre", "réchauffement", "giec"],
+    "biodiversite": ["bio", "faune", "flore", "nature", "forêt", "arbre", "animal", "insecte", "agriculture"]
 }
 
 ACTION_WORDS = [
     "comment", "guide", "astuce", "solution", "réduire", "diminuer", "économiser", "optimiser",
-    "remplacer", "éviter", "réparer", "réutiliser", "installer", "mettre en place", "plan d'action"
-]
-
-NEGATIVE_HINTS = [
-    "opinion", "tribune", "éditorial", "polémique", "buzz", "people"
+    "remplacer", "éviter", "réparer", "réutiliser", "installer", "mettre en place", "plan d'action",
+    "comprendre", "découvrir", "agir"
 ]
 
 MIN_TEXT_LEN = 80 
 
-
 def strip_html(text: str) -> str:
-    if not text:
-        return ""
+    if not text: return ""
     text = unescape(text)
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
@@ -44,21 +45,23 @@ def extract_tags(text: str):
     for theme, kws in THEMES.items():
         if any(kw.lower() in t for kw in kws):
             tags.append(theme)
-    return tags
+    # Dédoublonnage des tags
+    return list(set(tags))
 
 def determine_category(text: str) -> str:
     t = normalize(text)
     theme_counts = {}
-    
     for theme, kws in THEMES.items():
         count = sum(1 for kw in kws if kw.lower() in t)
         if count > 0:
             theme_counts[theme] = count
     
     if not theme_counts:
-        return "general"
+        return "Général"
     
-    return max(theme_counts, key=theme_counts.get)
+    # On prend la catégorie la plus présente
+    best_cat = max(theme_counts, key=theme_counts.get)
+    return best_cat.capitalize()
 
 def score_item(title: str, summary: str) -> int:
     txt = normalize(f"{title} {summary}")
@@ -67,30 +70,32 @@ def score_item(title: str, summary: str) -> int:
         return -999
 
     score = 0
-
+    # Bonus par mot clé thématique trouvé
     theme_hits = 0
     for kws in THEMES.values():
         if any(kw.lower() in txt for kw in kws):
             theme_hits += 1
-    score += min(theme_hits, 3) * 2  # max +6
+    score += min(theme_hits, 4) * 2
 
+    # Gros bonus si c'est "actionnable"
     if any(w in txt for w in ACTION_WORDS):
-        score += 3
-
-
-    # if any(n in txt for n in NEGATIVE_HINTS):
-    #     score -= 3
+        score += 4
 
     return score
 
-def load_sources(path="sources.json"):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+def load_sources(path=SOURCES_FILE):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        print(f"⚠️ Fichier {path} introuvable. Création d'un fichier exemple.")
+        exemple = [{"name": "ADEME Presse", "rss": "https://presse.ademe.fr/feed"}]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(exemple, f)
+        return exemple
 
-
-def init_db(db_path="ideas.db"):
+def init_db(db_path=DB_NAME):
     conn = sqlite3.connect(db_path)
     cursor = conn.cursor()
-    
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS ideas (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,14 +110,11 @@ def init_db(db_path="ideas.db"):
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
-    
     conn.commit()
     return conn
 
-
 def insert_item(conn, item):
     cursor = conn.cursor()
-    
     try:
         cursor.execute("""
             INSERT INTO ideas (title, url, source, published, summary, tags, category, score)
@@ -130,63 +132,72 @@ def insert_item(conn, item):
         conn.commit()
         return True
     except sqlite3.IntegrityError:
-        # si l'url de larticle existe deja
+        # Doublon (URL déjà en base) -> On ignore
         return False
-
 
 def scrape():
     sources = load_sources()
     results = []
 
+    print("📡 Début de la collecte RSS...")
     for src in sources:
-        feed = feedparser.parse(src["rss"])
-        for e in feed.entries:
-            title = strip_html(e.get("title", "").strip())
-            link = e.get("link", "").strip()
-            date = e.get("published", "") or e.get("updated", "")
-            summary = strip_html(e.get("summary", "") or e.get("description", ""))
+        try:
+            print(f"   - Lecture de {src['name']}...")
+            feed = feedparser.parse(src["rss"])
+            
+            for e in feed.entries:
+                title = strip_html(e.get("title", "").strip())
+                link = e.get("link", "").strip()
+                
+                # Gestion de la date (pour avoir un format propre pour le tri)
+                raw_date = e.get("published", "") or e.get("updated", "")
+                try:
+                    # On essaie de convertir en format ISO standard pour que le tri SQL marche bien
+                    dt = parser.parse(raw_date)
+                    clean_date = dt.isoformat()
+                except:
+                    clean_date = raw_date
 
-            s = score_item(title, summary)
-            if s < 3:
-                continue
+                summary = strip_html(e.get("summary", "") or e.get("description", ""))
 
-            full_text = title + " " + summary
-            item = {
-                "title": title,
-                "url": link,
-                "source": src["name"],
-                "published": date,
-                "summary": summary[:350],
-                "tags": extract_tags(full_text),
-                "category": determine_category(full_text),
-                "score": s
-            }
-            results.append(item)
+                # Scoring
+                s = score_item(title, summary)
+                if s < 2: # Seuil de qualité (si < 2, c'est sûrement du bruit)
+                    continue
 
+                full_text = title + " " + summary
+                item = {
+                    "title": title,
+                    "url": link,
+                    "source": src["name"],
+                    "published": clean_date, # On sauvegarde la date propre
+                    "summary": summary[:400] + "..." if len(summary) > 400 else summary,
+                    "tags": extract_tags(full_text),
+                    "category": determine_category(full_text),
+                    "score": s
+                }
+                results.append(item)
+        except Exception as e:
+            print(f"❌ Erreur sur {src['name']}: {e}")
+
+    # On trie les résultats par score avant insertion
     results.sort(key=lambda x: x["score"], reverse=True)
     return results
 
-
-if __name__ == "__main__":
-    # init la db
-    conn = init_db("ideas.db")
-    
-    # scrape
+# --- FONCTION APPELÉE PAR LE SITE WEB (Bouton Refresh) ---
+def run_global_scrape():
+    conn = init_db()
     ideas = scrape()
     
-    # inserer dans la db
     inserted = 0
-    skipped = 0
     for item in ideas:
         if insert_item(conn, item):
             inserted += 1
-        else:
-            skipped += 1
     
     conn.close()
-    
-    print(f"✅ Scraping terminé:")
-    print(f"  - {inserted} nouvelles idées ajoutées")
-    print(f"  - {skipped} doublons ignorés")
-    print(f"  - Total: {len(ideas)} idées retenues")
-    print(f"  - Base de données: ideas.db")
+    print(f"✨ Cycle terminé : {inserted} nouveaux articles ajoutés.")
+    return inserted
+
+# --- FONCTION POUR LE LANCEMENT MANUEL EN CONSOLE ---
+if __name__ == "__main__":
+    count = run_global_scrape()
