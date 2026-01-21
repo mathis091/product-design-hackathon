@@ -11,7 +11,6 @@ app.secret_key = 'shifters_secret'
 
 ARTICLES_PAR_PAGE = 9
 
-# Dictionnaires de traduction
 MOIS_FR_TO_EN = {
     'janvier': 'January', 'février': 'February', 'mars': 'March', 'avril': 'April',
     'mai': 'May', 'juin': 'June', 'juillet': 'July', 'août': 'August',
@@ -47,12 +46,10 @@ def format_date_fr(value):
         dt = parse_date(value)
         if not dt: return value
         
-        # 3. Reformatage en Français propre
         jour_nom = JOURS_FR[dt.weekday()]
         mois_nom = MOIS_FR_OUTPUT[dt.month]
         return f"{jour_nom} {dt.day} {mois_nom} {dt.year}"
     except:
-        # Si vraiment c'est illisible, on renvoie tel quel
         return value
 
 @app.route('/refresh')
@@ -88,38 +85,29 @@ def index():
         sql_base += " AND category = ?"
         params.append(filtre_category)
         
-    # Filtre date simplifié (YYYY-MM-DD string compare)
     if date_debut:
-        # On essaie de filtrer, mais comme la date stockée est brute, c'est approximatif
-        # L'idéal serait de stocker en TIMESTAMP dans scraper.py
         pass 
 
-    # On récupère TOUS les résultats pour trier en Python
     sql_final = f"SELECT * {sql_base}"
     articles_raw = conn.execute(sql_final, params).fetchall()
     sources = conn.execute("SELECT DISTINCT source FROM ideas").fetchall()
     categories = conn.execute("SELECT DISTINCT category FROM ideas").fetchall()
     conn.close()
 
-    # Transformation en liste de dicts
     all_articles = []
     for row in articles_raw:
         item = dict(row)
         try: item['tags'] = json.loads(item['tags'])
         except: item['tags'] = []
         
-        # Ajout d'un champ date parsé pour le tri
         dt = parse_date(item['published'])
-        # Si pas de date, on met une date très vieille (an 1) pour qu'il soit à la fin (ou au début selon le tri)
         item['_sort_date'] = dt.timestamp() if dt else 0
         
         all_articles.append(item)
 
-    # Tri Python
     reverse = (sort_order == 'desc')
     all_articles.sort(key=lambda x: x['_sort_date'], reverse=reverse)
 
-    # Pagination manuelle (slicing)
     total_articles = len(all_articles)
     total_pages = math.ceil(total_articles / ARTICLES_PAR_PAGE)
     
