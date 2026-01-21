@@ -7,7 +7,6 @@ import feedparser
 from dateutil import parser
 import datetime
 
-# --- CONFIGURATION ---
 DB_NAME = "ideas.db"
 SOURCES_FILE = "sources.json"
 
@@ -45,7 +44,6 @@ def extract_tags(text: str):
     for theme, kws in THEMES.items():
         if any(kw.lower() in t for kw in kws):
             tags.append(theme)
-    # Dédoublonnage des tags
     return list(set(tags))
 
 def determine_category(text: str) -> str:
@@ -59,7 +57,6 @@ def determine_category(text: str) -> str:
     if not theme_counts:
         return "Général"
     
-    # On prend la catégorie la plus présente
     best_cat = max(theme_counts, key=theme_counts.get)
     return best_cat.capitalize()
 
@@ -70,14 +67,13 @@ def score_item(title: str, summary: str) -> int:
         return -999
 
     score = 0
-    # Bonus par mot clé thématique trouvé
     theme_hits = 0
+
     for kws in THEMES.values():
         if any(kw.lower() in txt for kw in kws):
             theme_hits += 1
     score += min(theme_hits, 4) * 2
 
-    # Gros bonus si c'est "actionnable"
     if any(w in txt for w in ACTION_WORDS):
         score += 4
 
@@ -87,11 +83,7 @@ def load_sources(path=SOURCES_FILE):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
-        print(f"⚠️ Fichier {path} introuvable. Création d'un fichier exemple.")
-        exemple = [{"name": "ADEME Presse", "rss": "https://presse.ademe.fr/feed"}]
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(exemple, f)
-        return exemple
+        print(f"fichier {path} introuvable")
 
 def init_db(db_path=DB_NAME):
     conn = sqlite3.connect(db_path)
@@ -132,14 +124,13 @@ def insert_item(conn, item):
         conn.commit()
         return True
     except sqlite3.IntegrityError:
-        # Doublon (URL déjà en base) -> On ignore
         return False
 
 def scrape():
     sources = load_sources()
     results = []
 
-    print("📡 Début de la collecte RSS...")
+    print("debut du scrape")
     for src in sources:
         try:
             print(f"   - Lecture de {src['name']}...")
@@ -149,10 +140,8 @@ def scrape():
                 title = strip_html(e.get("title", "").strip())
                 link = e.get("link", "").strip()
                 
-                # Gestion de la date (pour avoir un format propre pour le tri)
                 raw_date = e.get("published", "") or e.get("updated", "")
                 try:
-                    # On essaie de convertir en format ISO standard pour que le tri SQL marche bien
                     dt = parser.parse(raw_date)
                     clean_date = dt.isoformat()
                 except:
@@ -160,9 +149,8 @@ def scrape():
 
                 summary = strip_html(e.get("summary", "") or e.get("description", ""))
 
-                # Scoring
                 s = score_item(title, summary)
-                if s < 2: # Seuil de qualité (si < 2, c'est sûrement du bruit)
+                if s < 2:
                     continue
 
                 full_text = title + " " + summary
@@ -170,7 +158,7 @@ def scrape():
                     "title": title,
                     "url": link,
                     "source": src["name"],
-                    "published": clean_date, # On sauvegarde la date propre
+                    "published": clean_date,
                     "summary": summary[:400] + "..." if len(summary) > 400 else summary,
                     "tags": extract_tags(full_text),
                     "category": determine_category(full_text),
@@ -178,13 +166,11 @@ def scrape():
                 }
                 results.append(item)
         except Exception as e:
-            print(f"❌ Erreur sur {src['name']}: {e}")
+            print(f"erreur sur {src['name']}: {e}")
 
-    # On trie les résultats par score avant insertion
     results.sort(key=lambda x: x["score"], reverse=True)
     return results
 
-# --- FONCTION APPELÉE PAR LE SITE WEB (Bouton Refresh) ---
 def run_global_scrape():
     conn = init_db()
     ideas = scrape()
@@ -198,6 +184,5 @@ def run_global_scrape():
     print(f"✨ Cycle terminé : {inserted} nouveaux articles ajoutés.")
     return inserted
 
-# --- FONCTION POUR LE LANCEMENT MANUEL EN CONSOLE ---
 if __name__ == "__main__":
     count = run_global_scrape()
